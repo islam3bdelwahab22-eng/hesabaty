@@ -1,1 +1,1 @@
-window.FB_CONFIG=null;
+window.FB_CONFIG={apiKey:"AIzaSyDPCHcQ1u5RtYYp2L1qOX-ZfS-icKo4cV4",authDomain:"hesabaty-39f04.firebaseapp.com",projectId:"hesabaty-39f04",storageBucket:"hesabaty-39f04.firebasestorage.app",messagingSenderId:"858994507798",appId:"1:858994507798:web:ded4be27e2c72c1249b537"};
