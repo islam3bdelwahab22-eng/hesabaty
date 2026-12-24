@@ -1,0 +1,5 @@
+const V="h1",F=["./", "config.js", "xlsx.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "f/arabic400.woff2", "f/arabic600.woff2", "f/arabic700.woff2", "f/latin400.woff2", "f/latin600.woff2", "f/latin700.woff2", "f/alex-latin.woff2", "f/alex-arabic.woff2", "fb/firebase-app-compat.js", "fb/firebase-auth-compat.js", "fb/firebase-firestore-compat.js"];
+self.addEventListener('install',e=>e.waitUntil(caches.open(V).then(c=>c.addAll(F)).then(()=>self.skipWaiting())));
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V&&/^h\d/.test(x)).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
+self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin)return;const p=e.request.mode==='navigate'||u.pathname.endsWith('config.js');
+ e.respondWith(p?fetch(e.request).then(r=>{if(r.ok){const c=r.clone();caches.open(V).then(x=>x.put(e.request.mode==='navigate'?'./':e.request,c))}return r}).catch(()=>caches.match(e.request.mode==='navigate'?'./':e.request)):caches.match(e.request).then(r=>r||fetch(e.request)))});
