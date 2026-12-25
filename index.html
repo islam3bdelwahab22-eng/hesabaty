@@ -353,14 +353,22 @@ const nextNo=(k,ty)=>Math.max(0,...Object.values(db).filter(r=>!r.del&&r.k===k&&
 const Sync={st:'off',user:null,
  async init(){if(!window.FB_CONFIG)return;try{for(const f of['app','auth','firestore'])await script('fb/firebase-'+f+'-compat.js');
   firebase.initializeApp(window.FB_CONFIG);this.fs=firebase.firestore();
-  firebase.auth().onAuthStateChanged(u=>{this.user=u;if(this.un){this.un();this.un=null}if(!u){this.st='out';return rerender()}
-   this.st='wait';this.col=this.fs.collection('users').doc(u.uid).collection('rec');
-   this.un=this.col.onSnapshot(q=>{let ch=0;q.docChanges().forEach(c=>{const r=c.doc.data();if(c.type!=='removed'&&(!db[r.id]||r.t>db[r.id].t)){db[r.id]=r;delete dirty[r.id];ch=1}});
-    if(!this.seen){this.seen=1;const have={};q.forEach(d=>have[d.id]=d.data().t);for(const id in db)if(!(have[id]>=db[id].t))dirty[id]=1}
-    this.st='on';if(ch||q.size>=0){store();calc();rerender()}this.push()},()=>{this.st='err';rerender()})})}catch(e){this.st='err'}},
- async push(){if(!this.col||!this.seen||this.busy)return;const ids=Object.keys(dirty).slice(0,400);if(!ids.length)return;this.busy=1;
-  try{const b=this.fs.batch(),ts={};for(const id of ids)if(db[id]){b.set(this.col.doc(id),db[id]);ts[id]=db[id].t}
-   await b.commit();for(const id of ids)if(!db[id]||ts[id]===db[id].t)delete dirty[id];store();this.busy=0;this.st='on';if(Object.keys(dirty).length)this.push()}catch(e){this.busy=0;this.st='err'}}};
+  firebase.auth().onAuthStateChanged(u=>{this.user=u;this.seen=0;this.busy=0;this.gen=(this.gen||0)+1;clearTimeout(this.rt);if(this.un){this.un();this.un=null}if(!u){this.col=null;return this.set('out')}
+   this.col=this.fs.collection('users').doc(u.uid).collection('rec');this.listen()})}catch(e){this.set('err')}},
+ set(x){const c=this.st!==x;this.st=x;if(c)rerender()},
+ retry(){clearTimeout(this.rt);this.rt=setTimeout(()=>this.listen(),this.wait=Math.min(60000,(this.wait||2500)*2))},
+ // بيتصل من جديد، ومابيعتمدش غير على رد السيرفر نفسه مش النسخة المؤقتة
+ listen(){if(!this.col)return;clearTimeout(this.rt);if(this.un)this.un();if(this.st!=='on')this.set('wait');
+  this.un=this.col.onSnapshot({includeMetadataChanges:true},q=>{let ch=0;q.docChanges().forEach(c=>{const r=c.doc.data();if(c.type!=='removed'&&(!db[r.id]||r.t>db[r.id].t)){db[r.id]=r;delete dirty[r.id];ch=1}});
+    if(ch){store();calc();rerender()}
+    if(q.metadata?.fromCache)return this.set(navigator.onLine===false?'err':'wait');
+    if(!this.seen){this.seen=1;const have={};q.forEach(d=>have[d.id]=d.data().t);for(const id in db)if(!(have[id]>=db[id].t))dirty[id]=1;store()}
+    this.wait=0;this.at=Date.now();this.set('on');this.push()},()=>{this.set('err');this.retry()})},
+ wake(){if(this.col&&(this.st!=='on'||Date.now()-(this.lw||0)>20000)){this.lw=Date.now();this.wait=0;this.listen()}},
+ async push(){if(!this.col||!this.seen||this.busy)return;const ids=Object.keys(dirty).slice(0,400);if(!ids.length)return;const g=this.gen,b=this.fs.batch(),ts={};this.busy=1;
+  try{for(const id of ids){if(db[id]){b.set(this.col.doc(id),JSON.parse(JSON.stringify(db[id])));ts[id]=db[id].t}else delete dirty[id]}
+   await b.commit();if(g!==this.gen)return;for(const id of ids)if(db[id]&&ts[id]===db[id].t)delete dirty[id];store();this.busy=0;this.at=Date.now();if(Object.keys(dirty).length)this.push();else if(location.hash==='#more')rerender()}catch(e){if(g!==this.gen)return;this.busy=0;this.set('err');this.retry()}}};
+addEventListener('online',()=>Sync.wake());addEventListener('focus',()=>Sync.wake());document.addEventListener('visibilitychange',()=>{if(!document.hidden)Sync.wake()});
 const script=s=>new Promise((ok,no)=>{const e=document.createElement('script');e.src=s;e.onload=ok;e.onerror=no;document.head.append(e)});
 
 /* رسايل */
@@ -411,7 +419,8 @@ const agesHtml=()=>{const o=ages(),t=o.reduce((s,x)=>s+x.v,0)||1;return`<div cla
 /* اللي محتاج متابعة */
 const inD=d=>{const n=C.days(today(),d);return n<0?`فات عليه ${-n} يوم`:n===0?'النهارده':n===1?'بكرة':`بعد ${n} يوم`};
 const found=()=>S.mov.filter(v=>v.type!=='bounce'&&v.note&&/شيك/.test(v.note)&&!S.rem.some(r=>r.src===v.id)&&!setg()['skip_'+v.id]).map(v=>{const q=v.note.match(/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/);return q&&{v,d:q[3]+'-'+q[2].padStart(2,'0')+'-'+q[1].padStart(2,'0')}}).filter(x=>x&&x.d>=today());
-const alerts=()=>{const o=[];for(const r of S.rem.filter(r=>r.st==='open'&&C.days(today(),r.date)<=14))o.push({u:C.days(today(),r.date)<=1,t:(r.type==='cheque'?'شيك ':'وعد ')+esc(pn(r.party)||r.pname),s:inD(r.date),v:r.amount,go:'rem/'+r.id});
+const alerts=()=>{const o=[];if(window.FB_CONFIG&&Sync.st==='out')o.push({u:1,t:'سجّل دخول',s:'اللي بتسجله هنا مش بيوصل للجهاز التاني',go:'more'});if(Sync.st==='err'&&Object.keys(dirty).length)o.push({u:1,t:'فيه حركات لسه ما اترفعتش',s:'محفوظة هنا، وهتترفع لما النت يرجع',go:'more'});
+ for(const r of S.rem.filter(r=>r.st==='open'&&C.days(today(),r.date)<=14))o.push({u:C.days(today(),r.date)<=1,t:(r.type==='cheque'?'شيك ':'وعد ')+esc(pn(r.party)||r.pname),s:inD(r.date),v:r.amount,go:'rem/'+r.id});
  for(const x of found())o.push({t:'شيك '+esc(pn(x.v.party)),s:'مكتوب في ملاحظة، ويستحق '+inD(x.d)+'. ضيفه للتذكير',v:x.v.amount,go:'rem/from-'+x.v.id});
  for(const v of S.mov.filter(v=>!v.date))o.push({t:esc(pn(v.party)||T[v.type].n),s:'حركة من غير تاريخ',v:v.amount,go:'mov/'+v.id});
  for(const x of C.recDue(S,today()))o.push({t:esc(x.cat||x.note||T[x.type].n),s:'بيتكرر كل شهر، ولسه ما اتسجلش',v:x.amount,go:'recgo/'+x.id});
@@ -492,8 +501,9 @@ V.profit=()=>{title('الربح');const ks=Object.keys(S.months).filter(k=>Objec
  <div class="card tw"><table><thead><tr><th></th><th class="e">الإجمالي</th>${[...ks].reverse().map(k=>`<th class="e">${mon(k)}</th>`).join('')}</tr></thead><tbody>${c.map(x=>`<tr class="${x[3]?'t':''}"><td>${x[0]}</td>${cell(S.total,x)}${[...ks].reverse().map(k=>cell(S.months[k],x)).join('')}</tr>`).join('')}</tbody></table></div>
  <h2>ربح كل صنف</h2><div class="list">${it.map(x=>`<div class="row"><span class="g"><b>${esc(x.name)}</b><small>اتباع ${fmt(x.sq)}، متوسط التكلفة ${f0(x.avg)}${Math.abs(x.stock)>.001?'، في المخزن '+fmt(x.stock):''}</small><i class="mb"><i class="${x.profit<0?'m':''}" style="width:${Math.abs(x.profit)/Math.max(1,...it.map(y=>Math.abs(y.profit)))*100}%"></i></i></span><span class="e"><b>${m0(x.profit,x.profit<-.5?'neg':'')}</b></span></div>`).join('')}</div><p class="sm">التكلفة بمتوسط سعر الشرا لكل الكميات، زي الشيت.</p>`};
 
+const syncTxt=()=>{const n=Object.keys(dirty).length;return(n?`${n} تعديل مستني يترفع`:'كل حاجة مرفوعة')+(Sync.at?'، آخر تحديث '+new Date(Sync.at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'')};
 V.more=()=>{title('الإعدادات');const s=Sync.st;
- return`<h2>المزامنة بين الموبايل واللابتوب</h2>${!window.FB_CONFIG?'<div class="card">لسه مش متفعّلة. البيانات محفوظة على الجهاز ده بس.</div>':s==='on'||s==='wait'?`<div class="card"><p style="margin-bottom:12px">${s==='on'?'شغالة':'بتتوصل'} بحساب <span class="n">${esc(Sync.user?.email)}</span></p><button class="btn s" data-a="logout">خروج</button></div>`:s==='err'?'<div class="card warn">المزامنة واقفة دلوقتي. البيانات محفوظة على الجهاز، وهتترفع أول ما النت يرجع وتفتح الأبلكيشن تاني.</div>':`<form class="card" data-f="login"><div class="f"><label for="em">الإيميل</label><input id="em" type="email" autocomplete="username" required></div><div class="f"><label for="pw">كلمة السر</label><input id="pw" type="password" autocomplete="current-password" minlength="8" required></div><div class="g2"><button class="btn">دخول</button><button class="btn s" data-new>حساب جديد</button></div></form>`}
+ return`<h2>المزامنة بين الموبايل واللابتوب</h2>${!window.FB_CONFIG?'<div class="card">لسه مش متفعّلة. البيانات محفوظة على الجهاز ده بس.</div>':s==='on'||s==='wait'?`<div class="card"><p style="margin-bottom:12px">${s==='on'?'شغالة':'بتتوصل'} بحساب <span class="n">${esc(Sync.user?.email)}</span></p><p class="sm" style="margin-bottom:12px">${syncTxt()}</p><button class="btn" data-a="syncnow" style="margin-bottom:8px">حدّث دلوقتي</button><button class="btn s" data-a="logout">خروج</button></div>`:s==='err'?'<div class="card warn">المزامنة واقفة دلوقتي. البيانات محفوظة على الجهاز، وهتترفع لوحدها أول ما النت يرجع.</div><button class="btn s" data-a="syncnow">جرّب دلوقتي</button>':`<form class="card" data-f="login"><div class="f"><label for="em">الإيميل</label><input id="em" type="email" autocomplete="username" required></div><div class="f"><label for="pw">كلمة السر</label><input id="pw" type="password" autocomplete="current-password" minlength="8" required></div><div class="g2"><button class="btn">دخول</button><button class="btn s" data-new>حساب جديد</button></div></form>`}
  ${ntfyHtml()}<h2>القفل</h2><div class="list">${lsG(PK_)?'<button class="row" data-a="pinoff"><span class="g"><b>وقّف الرقم السري</b><small>شغال دلوقتي على الجهاز ده</small></span></button>':'<button class="row" data-a="pinset"><span class="g"><b>اعمل رقم سري</b><small>بيتطلب كل ما تفتح الأبلكيشن</small></span></button>'}</div>
  <h2>اللي بيظهر للعميل</h2><form class="card" data-f="msg"><div class="f"><label for="sb">اسمك على الفاتورة والكشف</label><input id="sb" value="${esc(setg().biz)}"></div><div class="f"><label for="sp">تليفونك على الفاتورة</label><input id="sp" class="num" inputmode="tel" value="${esc(setg().phone)}"></div><div class="f"><label for="ms">رسالة التذكير على واتساب</label><textarea id="ms" rows="4">${esc(setg().msg||MSG)}</textarea></div><button class="btn s">احفظ</button></form>
  ${S.rec.length?`<h2>مصاريف بتتكرر كل شهر</h2><div class="list">${S.rec.map(x=>`<button class="row" data-a="recdel" data-id="${x.id}"><span class="g"><b>${esc(x.cat||x.note||T[x.type].n)}</b><small>يوم ${x.day} من كل شهر</small></span><span class="e"><b>${m0(x.amount)}</b></span></button>`).join('')}</div>`:''}
@@ -590,6 +600,7 @@ async function readSheet(){const f=await pickFile();if(!f)return;toast('بقرا
 const cmpHtml=q=>{const b=q.filter(x=>!x.ok);return`<p style="margin-bottom:10px">${b.length?`${q.length-b.length} رقم مطابق، و${b.length} مختلف:`:`كل الأرقام مطابقة للشيت (${q.length} رصيد).`}</p>${b.length?`<div class="tw" style="max-height:44vh;overflow:auto"><table><thead><tr><th></th><th class="e">الأبلكيشن</th><th class="e">الشيت</th></tr></thead><tbody>${b.map(x=>`<tr><td>${esc(x.n)}</td><td class="n">${f0(x.app)}</td><td class="n">${f0(x.sheet)}</td></tr>`).join('')}</tbody></table></div>`:''}`};
 const dl=(b,n)=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9e3)};
 const A={
+ syncnow(){Sync.wait=0;Sync.lw=Date.now();Sync.listen();toast('بيتحدّث')},
  wk(e){ui.wk=+e.dataset.i;$('#ch').innerHTML=chart()},ms(e){ui.ms=e.dataset.k;ui.wk=7;$$('[data-a=ms]').forEach(b=>b.classList.toggle('on',b===e));$('#ch').innerHTML=chart()},
  tab(e){ui.tab=e.dataset.k;rerender()},age(e){ui.ag=+e.dataset.i;ui.pk='C';go('people/C')},noage(){ui.ag=null;res()},
  qp(e){const i=$('#'+e.dataset.to);i.value=e.dataset.n;i.dispatchEvent(new Event('input',{bubbles:true}));$('.ac')?.remove()},
